@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BMI160 · Visor 3D</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <canvas id="scene"></canvas>
+
+  <section id="hud" class="panel">
+    <header class="hud-head">
+      <div>
+        <h1>BMI160 <span class="sep">/</span> VISOR 3D</h1>
+        <p class="sub">Actitud · filtro Mahony</p>
+      </div>
+      <div id="status" class="chip" data-state="idle">
+        <span class="dot"></span><span id="statusText">conectando…</span>
+      </div>
+    </header>
+
+    <div class="euler">
+      <div class="angle"><span>ROLL</span><b id="roll">—</b><i>°</i></div>
+      <div class="angle"><span>PITCH</span><b id="pitch">—</b><i>°</i></div>
+      <div class="angle"><span>YAW</span><b id="yaw">—</b><i>°</i></div>
+    </div>
+
+    <div class="readouts">
+      <div class="row"><span class="k">acc</span><code id="acc">—</code><span class="unit">m/s²</span></div>
+      <div class="row"><span class="k">gyr</span><code id="gyr">—</code><span class="unit">rad/s</span></div>
+    </div>
+
+    <footer class="hud-foot">
+      <span id="hz">0.0 Hz</span>
+      <span id="bias">bias gyr: —</span>
+    </footer>
+  </section>
+
+  <section id="controls" class="panel">
+    <button id="btnReset" type="button" title="Vuelve a centrar actitud y posición"><span>⟲</span>Recentrar<kbd>R</kbd></button>
+    <button id="btnCalib" type="button" title="Calibra el bias del giroscopio (deja el sensor quieto)"><span>◎</span>Calibrar<kbd>C</kbd></button>
+    <button id="btnPos" type="button" class="on" aria-pressed="true" title="Integra la aceleración para mover el avión"><span>➤</span>Posición<kbd>P</kbd></button>
+    <button id="btnAxes" type="button" aria-pressed="false" title="Muestra los ejes del sensor"><span>✛</span>Ejes<kbd>A</kbd></button>
+  </section>
+
+  <div id="hint" class="panel">
+    <span>Arrastra para orbitar · rueda para zoom · doble clic para reiniciar</span>
+    <span class="axes-hint"><i class="ax x"></i>X morro <i class="ax y"></i>Y izq. <i class="ax z"></i>Z arriba</span>
+  </div>
+
+  <div id="calib" class="overlay hidden">
+    <div class="card">
+      <div class="spinner"></div>
+      <h2>Calibrando giroscopio</h2>
+      <p>Mantén el sensor quieto sobre la mesa.</p>
+      <div class="bar"><div id="calibBar"></div></div>
+    </div>
+  </div>
+
+  <div id="fatal" class="overlay hidden">
+    <div class="card">
+      <h2>No se pudo iniciar WebGL</h2>
+      <p>Prueba con otro navegador o habilita la aceleración gráfica.</p>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
