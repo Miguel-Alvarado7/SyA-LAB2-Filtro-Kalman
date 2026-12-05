@@ -754,7 +754,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mag-offset",
-        default="0,0,0",
+        default="-4.81,34.17,-6.98",
         help="offset de hierro duro en uT: x,y,z (marco ya mapeado)",
     )
     parser.add_argument("--imu-z", choices=["up", "down"], default="up",
