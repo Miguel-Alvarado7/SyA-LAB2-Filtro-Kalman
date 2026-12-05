@@ -22,18 +22,17 @@ PANELS = [
     (TOPIC_9DOF, "05   Kalman 9 DoF", "#ff99ad"),
 ]
 
-# Avión en ejes de cuerpo: morro +X, ala derecha +Y, deriva hacia -Z.
+# Avión en ejes BMI: morro +X, ala izquierda +Y, deriva hacia +Z.
 VERTICES = np.array([
-    [1, 0, 0], [-.8, -.12, 0], [-.8, .12, 0], [.18, 0, -.21],
+    [1, 0, 0], [-.8, -.12, 0], [-.8, .12, 0], [.18, 0, .21],
     [.25, 0, 0], [-.48, -.92, 0], [-.32, 0, 0], [-.48, .92, 0],
-    [-.42, 0, 0], [-.8, 0, -.38], [-.8, 0, 0],
+    [-.42, 0, 0], [-.8, 0, .38], [-.8, 0, 0],
 ])
 TRIANGLES = np.array([[0, 1, 3], [0, 3, 2], [1, 2, 3], [0, 2, 1],
                       [4, 5, 6], [4, 6, 7], [8, 9, 10]])
-NED_TO_VIEW = np.diag([1, -1, -1])  # norte, oeste, arriba
 
 
-def pose(topic, data, reference=None):
+def pose(topic, data, reference=None, flip=None):
     if topic == TOPIC_MAG:
         angles = [None, None, data["yaw"]]
         if angles[2] is None:
@@ -48,9 +47,13 @@ def pose(topic, data, reference=None):
     values = np.array([0 if a is None else float(a) for a in angles])
     if not np.isfinite(values).all():
         raise ValueError("Ángulo no finito")
-    # Convención visual de esta placa: invertir solo el cabeceo publicado.
-    if angles[1] is not None and values[1] != 0:
-        values[1] = -values[1]
+    if flip:
+        if flip.get("roll"):
+            values[0] = -values[0]
+        if flip.get("pitch"):
+            values[1] = -values[1]
+        if flip.get("yaw"):
+            values[2] = -values[2]
     rotation = rotation_matrix(*np.radians(values))
     if reference is not None:
         rotation = reference.T @ rotation
@@ -109,7 +112,7 @@ def make_panel(title, accent):
     return card, plane, status
 
 
-def show(sub):
+def show(sub, flip=None):
     app = pg.mkQApp("Orientación en vivo")
     window = QtWidgets.QWidget()
     window.setWindowTitle("Orientación en vivo · Laboratorio Kalman")
@@ -124,7 +127,7 @@ def show(sub):
     toolbar = QtWidgets.QHBoxLayout()
     toolbar.addWidget(title, 1)
     zero = QtWidgets.QPushButton("Fijar cero")
-    restore = QtWidgets.QPushButton("Restaurar NED")
+    restore = QtWidgets.QPushButton("Restaurar referencia absoluta")
     for button in (zero, restore):
         button.setEnabled(False)
         toolbar.addWidget(button)
@@ -162,7 +165,7 @@ def show(sub):
                                        f"Para aplicar, reinicia el puente con --mag-offset={offset}")
 
     calibrate.toggled.connect(toggle_calibration)
-    layout.addWidget(QtWidgets.QLabel("NORTE · ESTE · ABAJO     /     Arrastrar para orbitar · Rueda para acercar"))
+    layout.addWidget(QtWidgets.QLabel("BMI: FRENTE · IZQUIERDA · ARRIBA     /     Arrastrar para orbitar · Rueda para acercar"))
     panels = QtWidgets.QGridLayout()
     layout.addLayout(panels, 1)
     artists = {}
@@ -202,12 +205,12 @@ def show(sub):
                 status.setText("Sin datos")
                 del latest[topic]
                 continue
-            rotation, label = pose(topic, data, references.get(topic))
+            rotation, label = pose(topic, data, references.get(topic), flip)
             plane.setVisible(rotation is not None)
             if rotation is not None:
                 can_zero = True
                 matrix = np.eye(4)
-                matrix[:3, :3] = NED_TO_VIEW @ rotation
+                matrix[:3, :3] = rotation
                 plane.setTransform(QtGui.QMatrix4x4(*matrix.ravel()))
             if references:
                 label += " · relativo" if topic in references else " · sin referencia"
@@ -249,7 +252,7 @@ def show(sub):
                     last_mag = mag
                 elif topic in artists:
                     data = json.loads(payload)
-                    pose(topic, data)
+                    pose(topic, data, flip=flip)
                     pending[topic] = data, now
             except (ValueError, KeyError, TypeError):
                 continue
@@ -271,13 +274,21 @@ def show(sub):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--connect", default="tcp://127.0.0.1:5556")
+    parser.add_argument("--flip-roll", action="store_true", help="invertir el rollo visual")
+    parser.add_argument("--flip-pitch", action="store_true", help="invertir el cabeceo visual")
+    parser.add_argument("--flip-yaw", action="store_true", help="invertir el rumbo visual")
     args = parser.parse_args()
+    flip = {
+        "roll": bool(args.flip_roll),
+        "pitch": bool(args.flip_pitch),
+        "yaw": bool(args.flip_yaw),
+    }
     with zmq.Context() as ctx, ctx.socket(zmq.SUB) as sub:
         sub.setsockopt_string(zmq.SUBSCRIBE, TOPIC_RAW)
         for topic, _, _ in PANELS:
             sub.setsockopt_string(zmq.SUBSCRIBE, topic)
         sub.connect(args.connect)
-        show(sub)
+        show(sub, flip)
 
 
 if __name__ == "__main__":

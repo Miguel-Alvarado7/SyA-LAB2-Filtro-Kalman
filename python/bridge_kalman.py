@@ -15,8 +15,8 @@ y publica por ZeroMQ (PUB, tcp://*:5556) los topicos:
     est/acc    roll/pitch solo con acelerometro
     est/mag    yaw solo con magnetometro (con compensacion de inclinacion)
 
-Convencion: NED (X adelante/norte, Y derecha/este, Z abajo), como en el
-laboratorio. Unidades: aceleracion m/s^2, giro rad/s, magnetometro uT,
+Convencion BMI160: X adelante, Y izquierda, Z arriba; mundo norte-oeste-arriba.
+Unidades: aceleracion m/s^2, giro rad/s, magnetometro uT,
 angulos publicados en grados.
 
 Uso:
@@ -84,7 +84,8 @@ def mag_heading(roll: float, pitch: float, mag, declination: float) -> float:
 
     m_h = mx * cp + my * sr * sp + mz * cr * sp
     m_h2 = my * cr - mz * sr
-    return wrap_pi(math.atan2(-m_h2, m_h) + declination)
+    # Declinación positiva al este, yaw positivo al oeste.
+    return wrap_pi(math.atan2(-m_h2, m_h) - declination)
 
 
 def quat_from_euler(roll: float, pitch: float, yaw: float) -> list[float]:
@@ -101,7 +102,7 @@ def quat_from_euler(roll: float, pitch: float, yaw: float) -> list[float]:
 
 
 def rotation_matrix(roll: float, pitch: float, yaw: float) -> np.ndarray:
-    """R = Rz(yaw) * Ry(pitch) * Rx(roll), cuerpo -> mundo NED."""
+    """R = Rz(yaw) * Ry(pitch) * Rx(roll), cuerpo -> norte-oeste-arriba."""
     cr, sr = math.cos(roll), math.sin(roll)
     cp, sp = math.cos(pitch), math.sin(pitch)
     cy, sy = math.cos(yaw), math.sin(yaw)
@@ -377,7 +378,7 @@ class Pipeline:
         self.declination = math.radians(float(args.declination))
 
         self.mag_offset = np.asarray(args.mag_offset, dtype=float)
-        self.imu_to_body = np.array([1, -1, -1] if args.imu_z == "up" else [1, 1, 1])
+        self.imu_to_body = np.array([1, 1, 1] if args.imu_z == "up" else [1, -1, -1])
         indices = ["xyz".index(axis) for axis in args.mag_axis]
         self.mag_to_body = np.eye(3)[indices] * np.asarray(args.mag_sign)[:, None]
 
@@ -458,9 +459,9 @@ class Pipeline:
         self.last_t_us = int(t_us)
         self.last_t = t
 
-        # El BMI mide fuerza específica; las ecuaciones de inclinación usan gravedad.
+        # En reposo, la fuerza específica apunta hacia arriba (+Z del mundo).
         raw_acc, raw_gyr = acc, gyr
-        acc = -self.imu_to_body * raw_acc
+        acc = self.imu_to_body * raw_acc
         gyr = self.imu_to_body * raw_gyr
         mag_cal = self._map_mag(mag) if mag_ok else None
 
@@ -672,7 +673,7 @@ def run_demo(pipeline: Pipeline, rate: float = 100.0) -> None:
     t0 = time.monotonic()
     next_t = t0
     calib = pipeline.args.calib_seconds
-    m_ned = np.array([40.0, 0.0, 20.0], dtype=float)  # norte, este, abajo [uT]
+    mag_world = np.array([40.0, 0.0, -20.0], dtype=float)  # norte, oeste, arriba [uT]
 
     while True:
         now = time.monotonic()
@@ -697,7 +698,7 @@ def run_demo(pipeline: Pipeline, rate: float = 100.0) -> None:
 
         R = rotation_matrix(roll, pitch, yaw)
         acc = R.T @ np.array([0.0, 0.0, G])
-        mag = R.T @ m_ned
+        mag = R.T @ mag_world
 
         # Velocidad angular del cuerpo para la secuencia ZYX.
         p = droll - dyaw * math.sin(pitch)
@@ -710,7 +711,7 @@ def run_demo(pipeline: Pipeline, rate: float = 100.0) -> None:
         mag = mag + np.random.normal(0.0, 0.3, 3)
 
         # Simular las lecturas en los ejes físicos, como en la trama serie.
-        pipeline.process(int(t * 1.0e6), -pipeline.imu_to_body * acc,
+        pipeline.process(int(t * 1.0e6), pipeline.imu_to_body * acc,
                          pipeline.imu_to_body * gyr,
                          pipeline.mag_to_body.T @ (mag + pipeline.mag_offset), True)
 
@@ -765,7 +766,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mag-sign",
-        default="1,1,-1",
+        default="1,-1,1",
         help="signos de los ejes del magnetometro: sx,sy,sz",
     )
     parser.add_argument(

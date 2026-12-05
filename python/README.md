@@ -183,7 +183,7 @@ pitch_acc = atan2(-a_x, sqrt(a_y^2 + a_z^2))
 
 m_h  = m_x cos(pitch) + m_y sin(roll) sin(pitch) + m_z cos(roll) sin(pitch)
 m_h2 = m_y cos(roll) - m_z sin(roll)
-yaw_mag = atan2(-m_h2, m_h) + declinacion
+yaw_mag = atan2(-m_h2, m_h) - declinacion
 ```
 
 Actualizacion estandar:
@@ -212,21 +212,22 @@ hierro suave (elipsoide) no esta incluida en esta version.
 
 ## 7. Convencion de ejes
 
-Las estimaciones usan los ejes del cuerpo **frente, derecha, abajo**, con
-referencia norte–este–abajo. Por defecto se supone que ambos módulos tienen
-+Z hacia arriba: el BMI160 tiene +X al frente y +Y a la izquierda; el
-magnetómetro tiene +X a la derecha y +Y al frente. El puente convierte
-el giro a `(gx,-gy,-gz)` y el campo a `(my,mx,-mz)` antes de la fusión.
-Para calcular la inclinación se usa el negativo de la fuerza específica
-en los ejes del cuerpo. En `imu/raw`, `acc` y `gyr` conservan los ejes
-del BMI160; `mag` ya está alineado y corregido por `--mag-offset`.
+Las estimaciones y el visor usan los ejes del BMI160: **+X frente, +Y izquierda,
++Z arriba**, con referencia norte–oeste–arriba. El acelerómetro y el giroscopio
+conservan sus ejes. El magnetómetro tiene +X a la derecha, +Y al frente y +Z
+arriba: el puente convierte el campo a `(my,-mx,mz)` antes de restar
+`--mag-offset` y publicarlo en `imu/raw`. Si se conservan offsets de la antigua
+configuración NED por defecto, convertir `(x,y,z)` en `(x,-y,-z)` o recalibrar.
 
 Con la placa nivelada y quieta, `az` crudo debe ser aproximadamente +9.81
 m/s² si +Z apunta arriba. Si apunta abajo, usar `--imu-z down`.
-Si el magnetómetro tiene +X a la derecha pero +Y hacia atrás (+Z abajo),
-usar `--mag-axis yxz --mag-sign=-1,1,1`. Los offsets deben estar en los ejes
-del cuerpo. Visto desde arriba, un giro horizontal a la izquierda disminuye
-el yaw (salvo el salto de ±180°); el acelerómetro solo no detecta ese giro.
+Comprueba las flechas impresas de cada módulo: el puente asume que el
+magnetómetro tiene +X a la derecha, +Y al frente y +Z arriba respecto a la
+placa. Si no coinciden, ajusta `--mag-axis` y `--mag-sign`. Los offsets se
+capturan con **Calibrar magnetómetro** en el visor, o con la opción
+`--mag-offset=...`.
+Visto desde arriba, un giro horizontal a la izquierda aumenta el yaw
+publicado (salvo el salto de ±180°); el acelerómetro solo no detecta ese giro.
 
 ## 8. Suscriptor de prueba
 
