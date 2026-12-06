@@ -8,25 +8,32 @@
 
 #text(fill: azul, weight: "bold")[SENSORES Y ACTUADORES · LABORATORIO 2 · MYOKI]
 #v(6pt)
-#text(size: 23pt, weight: "bold")[Estimación de orientación con y sin referencia magnética]
+#text(size: 23pt, weight: "bold")[Filtro Kalman como estimador de orientación]
 
 Memoria de diseño · Universidad Nacional de Colombia · 2026-II
 
 *Integrantes:* #h(1em) __________________________
 
-= Pregunta de diseño
-¿Qué cambia al añadir un magnetómetro a una IMU que ya mide aceleración y velocidad angular? Comparamos dos estimadores sobre las mismas muestras. Ambos integran el giróscopo y corrigen la inclinación con el acelerómetro. Solo uno dispone de una observación de rumbo durante el movimiento. La diferencia esperada aparece cuando hay error acumulado en la integración, aunque ambos pueden seguir bien un giro corto.
+= Objetivos
+
+- Plantear un modelo discreto de orientación con estimación de sesgo y justificar sus matrices F, G, H, *Q* y *R*.
+- Relacionar las mediciones de la IMU con los ángulos de orientación y reconocer los límites de validez de las aproximaciones usadas.
+- Comunicar sensores con un microcontrolador mediante un bus de hardware (I2C) y distribuir datos entre aplicaciones mediante un
+protocolo de red (ZeroMQ).
+- Implementar el filtro en hardware y comparar su desempeño con estimaciones basadas en los sensores individuales.
+
+
 
 = Adquisición y marcos de referencia
-La ESP32 lee la BMI160 (`0x68`) y el magnetómetro QMC5883L del módulo GY-270 (`0x0D`) por el mismo bus I²C de 400 kHz. El firmware programa un ciclo de 10 ms y transmite una línea CSV por USB/UART a 921600 baudios:
+La ESP32 lee la BMI160 (`0x68`) y el magnetómetro QMC5883L del módulo GY-270 (`0x0D`) por el mismo bus I²C de 400 kHz. El firmware tiene un ciclo de 10 ms y transmite una línea CSV por USB/UART a 921600 baudios:
 
 ` t_us,ax,ay,az,gx,gy,gz,mx,my,mz,mag_ok `
 
-Las unidades son µs, m/s², rad/s y µT. La última columna indica si hay una nueva muestra magnética. Para la integración se usa la diferencia entre marcas de tiempo de la ESP32, no el tiempo de llegada al computador.
+Las unidades son µs, m/s², rad/s y µT. La última columna indica si hay una nueva muestra magnética. Para la integración se usan las diferencias temporales del ESP32 y no las del computador.
 
-#nota[*Recorrido de una muestra:* sensores → ESP32 → UART → puente Python (dos filtros en paralelo) → ZeroMQ → visor 3D. A diferencia de la arquitectura propuesta en la guía, los filtros de esta implementación se ejecutan en el computador.]
+#nota[*Recorrido de una muestra:* sensores → ESP32 → UART → puente Python (Ejecuta ambos filtros) → ZeroMQ → visor 3D (pyqtgraph)]
 
-Se adoptan los ejes impresos de la BMI160: *X al frente, Y a la izquierda y Z arriba*. El magnetómetro tiene X a la derecha e Y al frente; por ello, antes de combinar sus medidas, se transforma su vector al marco de la BMI como $(m_y, -m_x, m_z)$. Con la placa nivelada en reposo, la fuerza específica medida apunta hacia arriba y $a_z approx +9.81$ m/s². El marco de referencia es norte–oeste–arriba: un giro a la izquierda aumenta el yaw y levantar la nariz produce pitch negativo.
+En este caso como se realizo el montaje en protoboard la IMU y el magnetómetro utilizan diferentes sistemas coordenados. Para unificarlos, se utilizaran los ejes impresos de la IMU. Se transforma el vector del magnetómetro al marco de la BMI como $(m_y, -m_x, m_z)$. Con la placa nivelada en reposo, la fuerza específica medida apunta hacia arriba y $a_z approx +9.81$ m/s². El marco de referencia es norte–oeste–arriba: un giro a la izquierda aumenta el yaw y levantar la nariz produce pitch negativo.
 
 El puente publica las medidas en `imu/raw` y las estimaciones en `est/gyro`, `est/acc`, `est/mag`, `est/6dof` y `est/9dof`. Todos los mensajes de una misma muestra comparten `t_us`. *Fijar cero* cambia la referencia visual; no reinicia el estado ni la covarianza del filtro.
 
@@ -107,5 +114,9 @@ Para la figura experimental, superponer yaw de `est/6dof` y `est/9dof` con el ti
 
 = Conclusión
 La diferencia de diseño está en la observación disponible: ambos estimadores propagan la misma dinámica, pero solo el de nueve ejes puede contrastar el yaw integrado con una dirección externa durante la marcha. La prueba numérica verifica ese mecanismo. Su ventaja práctica depende de la alineación y calibración del magnetómetro; su magnitud en esta placa requiere las mediciones de banco.
+
+R6 = diag(3.63118e-06, 1.6364e-06) rad²  [roll, pitch]
+R9 = diag(3.63118e-06, 1.6364e-06, 4.16422e-05) rad²  [roll, pitch, yaw]
+
 
 *Fuentes:* A. M. Morales Martínez, _Lab 2: MYOKI – Make Your Own Kalman Implementation_, Universidad Nacional de Colombia, 2026, §§ 4–8 (`lab2-myoki.pdf`). Implementación del laboratorio: `src/main.cpp`, `python/bridge_kalman.py` y `python/view_attitudes.py`.

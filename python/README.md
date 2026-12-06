@@ -200,6 +200,20 @@ envuelven a `[-pi, pi]` despues de cada prediccion/actualizacion.
 
 ## 6. Calibracion
 
+### Estimación experimental de R
+
+Con el puente funcionando y la placa quieta, ejecuta en otra terminal:
+
+```bash
+python3 python/estimate_r.py
+```
+
+El script escucha `imu/raw` durante 60 s y muestra las varianzas muestrales
+en rad² para `R6` y, si hay datos magnéticos válidos, `R9`. Usa
+`--imu-z down` si el puente está configurado así y aplica la calibración
+magnética en el puente antes de medir. El script no modifica los ajustes
+del filtro.
+
 Al arrancar, el script promedia la primera ventana en reposo:
 
 - bias del giroscopio,
