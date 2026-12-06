@@ -1,4 +1,4 @@
-"""Visor 3D de las cinco estimaciones publicadas por bridge_kalman.py."""
+"""Visor 3D de las cinco estimaciones publicadas por bridge_kalman.py.  python3 python/view_attitudes.py --flip-roll --flip-pitch"""
 
 import argparse
 import json
@@ -71,7 +71,7 @@ def pose(topic, data, reference=None, flip=None):
             rotation = rotation_matrix(roll, pitch, yaw)
         values = np.degrees([roll, pitch, yaw])
         values[np.abs(values) < .5] = 0  # evitar "-0°"
-    label = "  ".join(f"{k} {v:.2f}°" for k, v, a in zip("RPY", values, angles)
+    label = "  ".join(f"{k} {v:.0f}°" for k, v, a in zip("RPY", values, angles)
                       if a is not None)
     if data.get("calibrating"):
         label += " · calibrando"
