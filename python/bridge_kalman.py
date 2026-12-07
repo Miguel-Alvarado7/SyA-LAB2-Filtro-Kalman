@@ -43,6 +43,7 @@ RAD2DEG = 180.0 / math.pi
 
 # Valores por defecto de covarianzas (se pueden cambiar por CLI).
 DEFAULT_Q_ANGLE = 1.0e-4   # rad^2/s
+DEFAULT_Q_YAW = 1.0e-3     # rad^2/s; equivale a 1.0e-5 por paso a 100 Hz
 DEFAULT_Q_BIAS = 1.0e-6    # rad^2/s^3
 DEFAULT_R_ACC = math.radians(2.0) ** 2
 DEFAULT_R_MAG = math.radians(5.0) ** 2
@@ -141,9 +142,12 @@ class EulerKF:
         q_bias: float,
         r_acc,
         r_mag: float,
+        *,
+        q_yaw: float | None = None,
     ):
         self.use_mag = bool(use_mag)
         self.q_angle = float(q_angle)
+        self.q_yaw = self.q_angle if q_yaw is None else float(q_yaw)
         self.q_bias = float(q_bias)
         self.r_acc = np.asarray(r_acc, dtype=float)
         self.r_mag = float(r_mag)
@@ -191,7 +195,7 @@ class EulerKF:
         B[0:3, :] = np.eye(3, dtype=float) * dt
 
         self.x = F @ self.x + B @ np.asarray(gyro, dtype=float)
-        Q = np.diag([self.q_angle] * 3 + [self.q_bias] * 3) * dt
+        Q = np.diag([self.q_angle, self.q_angle, self.q_yaw] + [self.q_bias] * 3) * dt
         self.P = F @ self.P @ F.T + Q
         self.x[0:3] = wrap_pi_array(self.x[0:3])
 
@@ -388,8 +392,13 @@ class Pipeline:
             r_acc_default=args.r_acc,
             r_mag_default=args.r_mag,
         )
-        self.kf6 = EulerKF(False, args.q_angle, args.q_bias, args.r_acc, args.r_mag)
-        self.kf9 = EulerKF(True, args.q_angle, args.q_bias, args.r_acc, args.r_mag)
+        q_angle = args.q_angle
+        q_yaw = None
+        if q_angle is None:
+            q_angle = DEFAULT_Q_ANGLE
+            q_yaw = DEFAULT_Q_YAW
+        self.kf6 = EulerKF(False, q_angle, args.q_bias, args.r_acc, args.r_mag, q_yaw=q_yaw)
+        self.kf9 = EulerKF(True, q_angle, args.q_bias, args.r_acc, args.r_mag, q_yaw=q_yaw)
         self.gyro = GyroIntegrator()
 
         self.last_t_us: int | None = None
@@ -772,8 +781,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--q-angle",
         type=float,
-        default=DEFAULT_Q_ANGLE,
-        help="varianza de proceso de los angulos (rad^2/s)",
+        help="varianza de proceso comun a los tres angulos (rad^2/s); "
+        "por defecto: 1e-4 para roll y pitch, 1e-3 para yaw",
     )
     parser.add_argument(
         "--q-bias",

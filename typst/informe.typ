@@ -70,28 +70,31 @@ $ H_6 = mat(1,0,0,0,0,0; 0,1,0,0,0,0), quad H_9 = mat(1,0,0,0,0,0; 0,1,0,0,0,0; 
 
  Si hay rumbo magnético al inicializar, ambos pueden partir de él; después, el de 6 DoF no vuelve a corregir el yaw con el magnetómetro.
 
+#pagebreak()
 = Incertidumbre, calibración y corrección
 
-*Ruido de medición ($R$).* Se calcularon las varianzas muestrales de roll, pitch y rumbo magnético compensado por inclinación, con la placa en reposo y usando `python/estimate_r.py`. Se adopta una estructura diagonal:
+*Ruido de medición ($R$).* Con la placa en reposo, `python/estimate_r.py` estimó las varianzas muestrales de roll, pitch y rumbo magnético compensado por inclinación:
 
-$ R_6 = op("diag")(3.63118 times 10^(-6), 1.6364 times 10^(-6)) "rad"^2, $
-$ R_9 = op("diag")(3.63118 times 10^(-6), 1.6364 times 10^(-6), 4.16422 times 10^(-5)) "rad"^2. $
+$ R_"reposo,6" = op("diag")(3.63118 times 10^(-6), 1.6364 times 10^(-6)) "rad"^2, $
+$ R_"reposo,9" = op("diag")(3.63118 times 10^(-6), 1.6364 times 10^(-6), 4.16422 times 10^(-5)) "rad"^2. $
 
-Las entradas están en el orden roll, pitch y, cuando corresponde, yaw. Caracterizan la dispersión en reposo.
+*Ajuste fino de $R$.* Estas varianzas caracterizan la dispersión en reposo. Durante el uso, la aceleración lineal altera la estimación de inclinación y las perturbaciones magnéticas pueden afectar el rumbo. Al comparar visualmente ambas configuraciones, la estimación se vio más estable con una $R$ mayor. Por eso el puente usa como valores iniciales $(2°)^2$ para roll y pitch y $(5°)^2$ para yaw (convertidos a rad²). Son valores de ajuste manual, no varianzas medidas: reducen el peso de las correcciones de los sensores. En la calibración inicial también actúan como mínimos por eje.
 
 == Elección del ruido de proceso ($Q$)
 
-+ *Yaw.* Para confiar más en el giro integrado a corto plazo se eligió $Q_(psi psi) = 0.25 R_(psi psi) = 1.041055 times 10^(-5)$ rad² por paso de 10 ms. El magnetómetro corrige la deriva. El 25 % es un criterio de ajuste, no una varianza medida.
+La predicción de covarianza es $P^- = F P^+ F^T + Q$. La matriz $Q$ representa la incertidumbre que añade el modelo en cada paso. Se usa una diagonal como aproximación: se ajusta la varianza de cada componente del estado sin introducir correlaciones entre los incrementos de ruido.
+
++ *Yaw.* Con el valor nominal de roll y pitch, la predicción de yaw tenía poca incertidumbre adicional por paso. Se aumentó $Q_(psi psi)$ para dar más peso a la corrección magnética de la deriva en el filtro de 9 DoF. Como punto de partida se tomó un cuarto de la varianza de rumbo medida en reposo, $0.25 times 4.16422 times 10^(-5) = 1.041055 times 10^(-5)$ rad², y se redondeó a $10^(-5)$ rad² por paso de 10 ms. Ese cociente fue un criterio inicial de ajuste; no se impone con la $R$ final.
 + *Aproximar $T$ por $I_3$.* Esta simplificación omite el acoplamiento entre ejes cuando la placa se inclina. En la prueba con 40° de roll, 10° de pitch y un giro de 60°/s sobre $Z$, `python/compare_kinematics.py` mostró diferencias de +0,0811°, −0,3857° y −0,1333° por paso de 10 ms. Pitch fue el más afectado. Son errores de una maniobra, no varianzas; por eso se conserva el ajuste nominal de roll y pitch.
 + *Paso de integración.* Euler hacia adelante supone que la tasa angular se mantiene durante el paso. Comparar un paso de 20 ms con dos de 10 ms usando la misma $T$ permite aislar este error. No se añadió un término separado a $Q$ sin medirlo.
 + *Sesgo del giróscopo.* El sesgo puede variar lentamente. Se conservó su término nominal de caminata aleatoria porque las pruebas de giros no miden esa variación.
 
 *Conclusión: matriz $Q$ propuesta a 100 Hz.* En el orden $(phi,theta,psi,b_phi,b_theta,b_psi)$, la matriz discreta queda:
 
-$ Q = op("diag")(10^(-6), 10^(-6), 1.041055 times 10^(-5),
+$ Q = op("diag")(10^(-6), 10^(-6), 10^(-5),
   10^(-8), 10^(-8), 10^(-8)). $
 
-Las unidades son rad² para los ángulos y (rad/s)² para los sesgos. El puente usa esta matriz por defecto a 100 Hz y escala sus entradas con el paso de cada muestra.
+Las unidades son rad² para los ángulos y (rad/s)² para los sesgos. El puente usa esta matriz por defecto a 100 Hz. Al modelar los incrementos como independientes en el tiempo y con tasas de varianza constantes, cada entrada se multiplica por $Delta t \/ (10 "ms")$ para el intervalo real de cada muestra.
 
 *Calibración magnética.* En el visor se inicia la captura con el puente en `--mag-offset=0,0,0`. Tras rotar el conjunto por todas sus orientaciones, se estima para cada eje $i$ el desplazamiento $(max(m_i)+min(m_i))/2$. El puente resta este vector al arrancar con los offsets obtenidos. El procedimiento corrige hierro duro; no corrige una deformación elipsoidal por hierro suave.
 
