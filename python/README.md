@@ -80,8 +80,8 @@ Opciones utiles:
 | `--port` | Puerto serie (default `/dev/ttyUSB0`) |
 | `--baud` | Velocidad (default `921600`) |
 | `--bind` | Endpoint ZMQ del PUB (default `tcp://*:5556`) |
-| `--calib-seconds` | Segundos en reposo para bias y `R` (default 2 s) |
-| `--no-calib` | No calibrar; bias = 0 y `R` por defecto |
+| `--calib-seconds` | Segundos en reposo para estimar el bias (default 2 s) |
+| `--no-calib` | No calibrar; bias inicial = 0 |
 | `--declination` | Declinacion magnetica en grados |
 | `--mag-offset` | Offset de hierro duro `x,y,z` en µT |
 | `--mag-axis` | Permutacion de ejes del magnetometro (`xyz`, `xzy`, ...) |
@@ -214,11 +214,52 @@ en rad² para `R6` y, si hay datos magnéticos válidos, `R9`. Usa
 magnética en el puente antes de medir. El script no modifica los ajustes
 del filtro.
 
-Al arrancar, el script promedia la primera ventana en reposo:
+Al arrancar, el puente promedia el giróscopo en reposo para estimar su bias.
+La `R` configurada al inicio permanece fija, incluso al reconectar la placa.
 
-- bias del giroscopio,
-- varianza de `roll_acc` y `pitch_acc` para `R`,
-- varianza de `yaw_mag` para `R` del magnetometro.
+### Estimar y validar Q
+
+Desde `python/`, con el puente publicando, mantén la placa inmóvil a temperatura
+estable. Guarda los datos crudos para poder repetir el análisis:
+
+```bash
+python estimate_q.py capture reposo.jsonl --seconds 60
+python estimate_q.py estimate reposo.jsonl
+```
+
+El estimador usa `gyr` en rad/s y los intervalos de `t_us` de la ESP32.
+Informa las varianzas angulares por paso y sus tasas por segundo, en el orden
+roll, pitch, yaw. Es un punto de partida para el ruido angular a la frecuencia
+de captura; no mide los errores cinemáticos en movimiento.
+
+Para estudiar la caminata aleatoria del sesgo, toma una captura continua más
+larga (por ejemplo `--seconds 10800`). Exporta la desviación de Allan:
+
+```bash
+python estimate_q.py estimate reposo_largo.jsonl --allan allan.csv
+```
+
+Grafica las columnas del CSV frente a `tau_s` en escala log-log. Si identificas
+un tramo aproximadamente recto con pendiente +0,5, repite `estimate` con
+`--fit TAU_MIN TAU_MAX` (tiempos en segundos). El ajuste se comprueba por eje:
+si no cumple el criterio, se conserva la tasa nominal de sesgo. No elijas un
+intervalo solo para obtener un número.
+
+Para comparar en movimiento, graba otra captura empezando con al menos dos
+segundos en reposo para el sesgo. Haz un giro a una marca de ángulo conocido
+en el marco del filtro y anota cuándo empieza y termina la pausa, en segundos
+desde la primera muestra. Ejemplo: una pausa a 90° de yaw desde 8 hasta 12 s:
+
+```bash
+python estimate_q.py capture giro.jsonl --seconds 20
+python estimate_q.py compare giro.jsonl --axis yaw --mark 8 12 90 --rates A B C D E F
+```
+
+Sustituye `A B C D E F` por las seis tasas impresas por `estimate`. Usa la misma
+`--imu-z` y `--declination` que en el puente. La comparación reproduce ambos
+filtros con la Q por defecto y con la candidata, manteniendo la misma R por
+defecto. Informa error angular final, RMSE y tiempo para entrar y permanecer en
+la banda de `--tolerance` durante la pausa. No modifica los ajustes del puente.
 
 Mantener el sensor quieto durante `--calib-seconds` (2 s por defecto).
 Para el hierro duro usar `--mag-offset x,y,z`. La calibracion completa de

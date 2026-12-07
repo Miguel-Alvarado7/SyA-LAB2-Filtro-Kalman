@@ -42,11 +42,14 @@ DEG = math.pi / 180.0
 RAD2DEG = 180.0 / math.pi
 
 # Valores por defecto de covarianzas (se pueden cambiar por CLI).
-DEFAULT_Q_ANGLE = 1.0e-4   # rad^2/s
-DEFAULT_Q_YAW = 1.0e-3     # rad^2/s; equivale a 1.0e-5 por paso a 100 Hz
+DEFAULT_Q_ANGLE = (1.04564181e-8, 7.49478431e-9, 6.57486973e-9)  # roll, pitch, yaw (rad^2/s)
+
 DEFAULT_Q_BIAS = 1.0e-6    # rad^2/s^3
-DEFAULT_R_ACC = math.radians(2.0) ** 2
-DEFAULT_R_MAG = math.radians(5.0) ** 2
+
+
+
+DEFAULT_R_ACC = (1.4272e-6, 1.50089e-6)  # roll, pitch (rad^2)
+DEFAULT_R_MAG = 5.42153e-5               # yaw (rad^2)
 
 TOPIC_RAW = "imu/raw"
 TOPIC_6DOF = "est/6dof"
@@ -138,7 +141,7 @@ class EulerKF:
     def __init__(
         self,
         use_mag: bool,
-        q_angle: float,
+        q_angle: float | tuple[float, float, float],
         q_bias: float,
         r_acc,
         r_mag: float,
@@ -146,9 +149,10 @@ class EulerKF:
         q_yaw: float | None = None,
     ):
         self.use_mag = bool(use_mag)
-        self.q_angle = float(q_angle)
-        self.q_yaw = self.q_angle if q_yaw is None else float(q_yaw)
-        self.q_bias = float(q_bias)
+        roll_rate, pitch_rate, yaw_rate = np.broadcast_to(q_angle, (3,))
+        if q_yaw is not None:
+            yaw_rate = q_yaw
+        self.q_rate = np.diag([roll_rate, pitch_rate, yaw_rate, q_bias, q_bias, q_bias])
         self.r_acc = np.asarray(r_acc, dtype=float)
         self.r_mag = float(r_mag)
 
@@ -195,7 +199,7 @@ class EulerKF:
         B[0:3, :] = np.eye(3, dtype=float) * dt
 
         self.x = F @ self.x + B @ np.asarray(gyro, dtype=float)
-        Q = np.diag([self.q_angle, self.q_angle, self.q_yaw] + [self.q_bias] * 3) * dt
+        Q = self.q_rate * dt
         self.P = F @ self.P @ F.T + Q
         self.x[0:3] = wrap_pi_array(self.x[0:3])
 
@@ -268,30 +272,18 @@ class GyroIntegrator:
 # Calibracion inicial en reposo
 # ---------------------------------------------------------------------------
 class Calibration:
-    """Estima bias del giroscopio y las varianzas de medicion para R."""
+    """Estima el sesgo del giroscopio en reposo."""
 
-    def __init__(
-        self,
-        seconds: float,
-        declination: float,
-        r_acc_default: float,
-        r_mag_default: float,
-    ):
+    def __init__(self, seconds: float):
         self.seconds = max(0.0, float(seconds))
-        self.declination = float(declination)
-        self.r_acc_default = float(r_acc_default)
-        self.r_mag_default = float(r_mag_default)
-
-        self.samples: list[tuple[np.ndarray, np.ndarray, np.ndarray | None]] = []
+        self.samples: list[np.ndarray] = []
         self.t0: float | None = None
         self.done = self.seconds <= 0.0
         self.just_finished = False
 
         self.gyro_bias = np.zeros(3, dtype=float)
-        self.r_acc = np.array([self.r_acc_default, self.r_acc_default], dtype=float)
-        self.r_mag = self.r_mag_default
 
-    def add(self, t: float, acc, gyr, mag) -> None:
+    def add(self, t: float, gyr) -> None:
         if self.done:
             return
 
@@ -302,41 +294,14 @@ class Calibration:
             self.t0 = t
             self.samples.clear()
 
-        self.samples.append(
-            (
-                np.asarray(acc, dtype=float).copy(),
-                np.asarray(gyr, dtype=float).copy(),
-                None if mag is None else np.asarray(mag, dtype=float).copy(),
-            )
-        )
+        self.samples.append(np.asarray(gyr, dtype=float).copy())
 
         if t - self.t0 >= self.seconds:
             self._finish()
 
     def _finish(self) -> None:
         if len(self.samples) >= 5:
-            gyro = np.array([s[1] for s in self.samples], dtype=float)
-            self.gyro_bias = gyro.mean(axis=0)
-
-            rolls: list[float] = []
-            pitches: list[float] = []
-            yaws: list[float] = []
-            for acc, _, mag in self.samples:
-                roll, pitch = accel_angles(acc)
-                rolls.append(roll)
-                pitches.append(pitch)
-                if mag is not None:
-                    yaws.append(mag_heading(roll, pitch, mag, self.declination))
-
-            self.r_acc = np.array(
-                [
-                    max(float(np.var(rolls)), self.r_acc_default),
-                    max(float(np.var(pitches)), self.r_acc_default),
-                ],
-                dtype=float,
-            )
-            if len(yaws) >= 5:
-                self.r_mag = max(float(np.var(yaws)), self.r_mag_default)
+            self.gyro_bias = np.mean(self.samples, axis=0)
 
         self.done = True
         self.just_finished = True
@@ -386,19 +351,9 @@ class Pipeline:
         indices = ["xyz".index(axis) for axis in args.mag_axis]
         self.mag_to_body = np.eye(3)[indices] * np.asarray(args.mag_sign)[:, None]
 
-        self.cal = Calibration(
-            seconds=args.calib_seconds,
-            declination=self.declination,
-            r_acc_default=args.r_acc,
-            r_mag_default=args.r_mag,
-        )
-        q_angle = args.q_angle
-        q_yaw = None
-        if q_angle is None:
-            q_angle = DEFAULT_Q_ANGLE
-            q_yaw = DEFAULT_Q_YAW
-        self.kf6 = EulerKF(False, q_angle, args.q_bias, args.r_acc, args.r_mag, q_yaw=q_yaw)
-        self.kf9 = EulerKF(True, q_angle, args.q_bias, args.r_acc, args.r_mag, q_yaw=q_yaw)
+        self.cal = Calibration(args.calib_seconds)
+        self.kf6 = EulerKF(False, args.q_angle, args.q_bias, args.r_acc, args.r_mag)
+        self.kf9 = EulerKF(True, args.q_angle, args.q_bias, args.r_acc, args.r_mag)
         self.gyro = GyroIntegrator()
 
         self.last_t_us: int | None = None
@@ -413,12 +368,7 @@ class Pipeline:
 
     def reset_calibration(self) -> None:
         """Reinicia la calibracion (por ejemplo, tras reconectar la ESP32)."""
-        self.cal = Calibration(
-            seconds=self.args.calib_seconds,
-            declination=self.declination,
-            r_acc_default=self.args.r_acc,
-            r_mag_default=self.args.r_mag,
-        )
+        self.cal = Calibration(self.args.calib_seconds)
         self.initialized = False
 
     def _map_mag(self, mag) -> np.ndarray:
@@ -428,11 +378,6 @@ class Pipeline:
         self.kf6.reset(euler0, bias)
         self.kf9.reset(euler0, bias)
         self.gyro.reset(euler0)
-
-    def _apply_calibration(self, euler0) -> None:
-        self.kf6._set_r(self.cal.r_acc, self.cal.r_mag)
-        self.kf9._set_r(self.cal.r_acc, self.cal.r_mag)
-        self._reset_filters(euler0, self.cal.gyro_bias)
 
     def _send(self, topic: str, payload: dict) -> None:
         data = json.dumps(payload, separators=(",", ":"), allow_nan=False)
@@ -485,9 +430,9 @@ class Pipeline:
             dtype=float,
         )
 
-        self.cal.add(t, acc, gyr, mag_cal)
+        self.cal.add(t, gyr)
         if self.cal.just_finished:
-            self._apply_calibration(euler0)
+            self._reset_filters(euler0, self.cal.gyro_bias)
             self.cal.just_finished = False
 
         if not self.initialized:
@@ -753,7 +698,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--calib-seconds",
         type=float,
         default=2.0,
-        help="segundos en reposo para calibrar bias y R (0 = desactivar)",
+        help="segundos en reposo para calibrar el bias del giroscopio (0 = desactivar)",
     )
     parser.add_argument(
         "--declination",
@@ -781,8 +726,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--q-angle",
         type=float,
+        default=DEFAULT_Q_ANGLE,
         help="varianza de proceso comun a los tres angulos (rad^2/s); "
-        "por defecto: 1e-4 para roll y pitch, 1e-3 para yaw",
+        "por defecto se usan las tasas medidas por eje (roll, pitch, yaw): %(default)s",
     )
     parser.add_argument(
         "--q-bias",
@@ -794,7 +740,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--r-acc",
         type=float,
         default=DEFAULT_R_ACC,
-        help="varianza de medicion del acelerometro (rad^2)",
+        help="varianza de medicion comun para roll y pitch (rad^2)",
     )
     parser.add_argument(
         "--r-mag",
@@ -805,7 +751,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-calib",
         action="store_true",
-        help="no calibrar al inicio (usa bias=0 y R por defecto)",
+        help="no calibrar al inicio (usa bias=0)",
     )
     parser.add_argument(
         "--demo",
